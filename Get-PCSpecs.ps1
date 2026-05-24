@@ -26,9 +26,12 @@ function Collect-OS {
             Version        = $os.Version
             BuildNumber    = $os.BuildNumber
             Architecture   = $os.OSArchitecture
-            InstallDate    = $os.InstallDate.ToString('yyyy-MM-dd HH:mm:ss')
-            LastBoot       = $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss')
-            Uptime         = ([string]((Get-Date) - $os.LastBootUpTime)).Split('.')[0]
+            InstallDate    = if ($os.InstallDate)    { $os.InstallDate.ToString('yyyy-MM-dd HH:mm:ss') }    else { $null }
+            LastBoot       = if ($os.LastBootUpTime) { $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss') } else { $null }
+            Uptime         = if ($os.LastBootUpTime) {
+                                 $ts = (Get-Date).ToUniversalTime() - $os.LastBootUpTime.ToUniversalTime()
+                                 '{0}d {1:hh\:mm\:ss}' -f [int]$ts.TotalDays, $ts
+                             } else { $null }
             RegisteredUser = $os.RegisteredUser
             SystemDrive    = $os.SystemDrive
             WindowsDir     = $os.WindowsDirectory
@@ -36,7 +39,7 @@ function Collect-OS {
             SerialNumber   = $os.SerialNumber
             Locale         = $os.Locale
             MUILanguages   = $os.MUILanguages
-            TotalVirtualMemoryGB = [math]::Round($os.TotalVirtualMemorySize * 1KB / 1GB, 2)
+            TotalVirtualMemoryGB = [math]::Round($os.TotalVirtualMemorySize / 1MB, 2)
         }
     }
 }
@@ -69,11 +72,11 @@ function Collect-BIOS {
         [ordered]@{
             Manufacturer      = $b.Manufacturer
             Name              = $b.Name
-            Version           = ($b.BIOSVersion -join ', ')
+            Version           = (($b.BIOSVersion) -join ', ')
             SMBIOSVersion     = $b.SMBIOSBIOSVersion
             SMBIOSMajor       = $b.SMBIOSMajorVersion
             SMBIOSMinor       = $b.SMBIOSMinorVersion
-            ReleaseDate       = $b.ReleaseDate.ToString('yyyy-MM-dd')
+            ReleaseDate       = if ($b.ReleaseDate) { $b.ReleaseDate.ToString('yyyy-MM-dd') } else { $null }
             SerialNumber      = $b.SerialNumber
             PrimaryBIOS       = $b.PrimaryBIOS
             SecureBoot        = $sb
