@@ -18,10 +18,82 @@ function BytesToGB($bytes) {
 
 # ── Collectors (stubs — filled in later tasks) ────────────────────────────────
 
-function Collect-OS            { Safe-Collect 'OS'          { @{} } }
-function Collect-System        { Safe-Collect 'System'      { @{} } }
-function Collect-BIOS          { Safe-Collect 'BIOS'        { @{} } }
-function Collect-Motherboard   { Safe-Collect 'Motherboard' { @{} } }
+function Collect-OS {
+    Safe-Collect 'OS' {
+        $os = Get-CimInstance Win32_OperatingSystem
+        [ordered]@{
+            Caption        = $os.Caption
+            Version        = $os.Version
+            BuildNumber    = $os.BuildNumber
+            Architecture   = $os.OSArchitecture
+            InstallDate    = $os.InstallDate.ToString('yyyy-MM-dd HH:mm:ss')
+            LastBoot       = $os.LastBootUpTime.ToString('yyyy-MM-dd HH:mm:ss')
+            Uptime         = ([string]((Get-Date) - $os.LastBootUpTime)).Split('.')[0]
+            RegisteredUser = $os.RegisteredUser
+            SystemDrive    = $os.SystemDrive
+            WindowsDir     = $os.WindowsDirectory
+            SystemDir      = $os.SystemDirectory
+            SerialNumber   = $os.SerialNumber
+            Locale         = $os.Locale
+            MUILanguages   = $os.MUILanguages
+            TotalVirtualMemoryGB = [math]::Round($os.TotalVirtualMemorySize * 1KB / 1GB, 2)
+        }
+    }
+}
+
+function Collect-System {
+    Safe-Collect 'System' {
+        $cs = Get-CimInstance Win32_ComputerSystem
+        [ordered]@{
+            Name               = $cs.Name
+            Domain             = $cs.Domain
+            Manufacturer       = $cs.Manufacturer
+            Model              = $cs.Model
+            SystemType         = $cs.SystemType
+            TotalRAMBytes      = $cs.TotalPhysicalMemory
+            TotalRAMGB         = (BytesToGB $cs.TotalPhysicalMemory)
+            NumberOfProcessors = $cs.NumberOfProcessors
+            LogicalProcessors  = $cs.NumberOfLogicalProcessors
+            HypervisorPresent  = $cs.HypervisorPresent
+            PCSystemType       = $cs.PCSystemType
+            PowerState         = $cs.PowerState
+        }
+    }
+}
+
+function Collect-BIOS {
+    Safe-Collect 'BIOS' {
+        $b = Get-CimInstance Win32_BIOS
+        $sb = $null
+        try { $sb = Confirm-SecureBootUEFI } catch {}
+        [ordered]@{
+            Manufacturer      = $b.Manufacturer
+            Name              = $b.Name
+            Version           = ($b.BIOSVersion -join ', ')
+            SMBIOSVersion     = $b.SMBIOSBIOSVersion
+            SMBIOSMajor       = $b.SMBIOSMajorVersion
+            SMBIOSMinor       = $b.SMBIOSMinorVersion
+            ReleaseDate       = $b.ReleaseDate.ToString('yyyy-MM-dd')
+            SerialNumber      = $b.SerialNumber
+            PrimaryBIOS       = $b.PrimaryBIOS
+            SecureBoot        = $sb
+        }
+    }
+}
+
+function Collect-Motherboard {
+    Safe-Collect 'Motherboard' {
+        $m = Get-CimInstance Win32_BaseBoard
+        [ordered]@{
+            Manufacturer = $m.Manufacturer
+            Product      = $m.Product
+            Version      = $m.Version
+            SerialNumber = $m.SerialNumber
+            HostingBoard = $m.HostingBoard
+            Status       = $m.Status
+        }
+    }
+}
 function Collect-CPU           { Safe-Collect 'CPU'         { @{} } }
 function Collect-Memory        { Safe-Collect 'Memory'      { @{} } }
 function Collect-GPU           { Safe-Collect 'GPU'         { @{} } }
