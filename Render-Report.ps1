@@ -9,7 +9,8 @@ $ErrorActionPreference = 'Continue'
 # ── Resolve input file ────────────────────────────────────────────────────────
 
 if (-not $JsonFile) {
-    $JsonFile = Get-ChildItem -Path $PSScriptRoot -Filter 'PC-Specs-*.json' |
+    $searchDir = if ($PSScriptRoot) { $PSScriptRoot } else { $PWD.Path }
+    $JsonFile = Get-ChildItem -Path $searchDir -Filter 'PC-Specs-*.json' |
         Sort-Object LastWriteTime -Descending |
         Select-Object -First 1 -ExpandProperty FullName
 }
@@ -102,6 +103,10 @@ function Render-UpdatesSoftware($u, $s) { '<p>Updates stub</p>' }
 $css = @'
 /* filled in Task 11 */
 body { font-family: sans-serif; background: #1a1a2e; color: #eaeaea; margin: 0; }
+.collapsed .section-body { display: none; }
+.toggle-icon { display: inline-block; transition: transform .2s; }
+.section-card:not(.collapsed) .toggle-icon,
+.subsection:not(.collapsed) .subsection-title .toggle-icon { transform: rotate(90deg); }
 '@
 
 # ── JS ────────────────────────────────────────────────────────────────────────
@@ -115,9 +120,9 @@ function toggleSection(el) {
 
 # ── Assemble header pills ─────────────────────────────────────────────────────
 
-$machineName = if ($data.System.Name) { $data.System.Name } else { $env:COMPUTERNAME }
-$osName      = if ($data.OS.Caption)  { $data.OS.Caption  } else { 'Windows' }
-$collected   = $data.CollectedAt
+$machineName = HtmlEncode ($(if ($data.System.Name) { $data.System.Name } else { $env:COMPUTERNAME }))
+$osName      = HtmlEncode ($(if ($data.OS.Caption)  { $data.OS.Caption  } else { 'Windows' }))
+$collected   = HtmlEncode $data.CollectedAt
 
 $pills = @()
 if ($data.CPU.Name)              { $pills += "<span class='pill'>$($data.CPU.Name)</span>" }
@@ -129,7 +134,7 @@ $pillsHtml = $pills -join ' '
 # ── Sidebar links ─────────────────────────────────────────────────────────────
 
 $sidebarLinks = @(
-    @('os',          'OS & System'),
+    @('os',          'OS &amp; System'),
     @('bios',        'BIOS / Motherboard'),
     @('cpu',         'CPU'),
     @('memory',      'Memory'),

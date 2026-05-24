@@ -43,7 +43,8 @@ function Collect-Performance   { Safe-Collect 'Performance' { @{} } }
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$outFile   = Join-Path $PSScriptRoot "PC-Specs-$timestamp.json"
+$scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { $PWD.Path }
+$outFile   = Join-Path $scriptDir "PC-Specs-$timestamp.json"
 
 Write-Host "Collecting system information..." -ForegroundColor Cyan
 
