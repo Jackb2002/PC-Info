@@ -97,8 +97,114 @@ function Collect-Motherboard {
         }
     }
 }
-function Collect-CPU           { Safe-Collect 'CPU'         { @{} } }
-function Collect-Memory        { Safe-Collect 'Memory'      { @{} } }
+function Collect-CPU {
+    Safe-Collect 'CPU' {
+        $cpus = Get-CimInstance Win32_Processor
+        $regPath = 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0'
+        $reg = Get-ItemProperty $regPath -ErrorAction SilentlyContinue
+
+        $archMap = @{0='x86';1='MIPS';2='Alpha';3='PowerPC';5='ARM';6='Itanium';9='x64'}
+
+        $coreLoad = @()
+        try {
+            $samples = Get-Counter '\Processor(*)\% Processor Time' -SampleInterval 1 -MaxSamples 2 -ErrorAction Stop
+            $coreLoad = $samples.CounterSamples |
+                Where-Object { $_.InstanceName -ne '_total' } |
+                Sort-Object InstanceName |
+                ForEach-Object { [ordered]@{ Core = $_.InstanceName; LoadPct = [math]::Round($_.CookedValue,1) } }
+        } catch {}
+
+        $list = foreach ($cpu in $cpus) {
+            [ordered]@{
+                DeviceID         = $cpu.DeviceID
+                Name             = $cpu.Name.Trim()
+                Manufacturer     = $cpu.Manufacturer
+                Caption          = $cpu.Caption
+                Architecture     = if ($archMap.ContainsKey([int]$cpu.Architecture)) { $archMap[[int]$cpu.Architecture] } else { "$($cpu.Architecture)" }
+                Socket           = $cpu.SocketDesignation
+                Cores            = $cpu.NumberOfCores
+                EnabledCores     = $cpu.NumberOfEnabledCore
+                LogicalProcessors= $cpu.NumberOfLogicalProcessors
+                ThreadsPerCore   = [math]::Round($cpu.NumberOfLogicalProcessors / $cpu.NumberOfCores, 0)
+                MaxClockMHz      = $cpu.MaxClockSpeed
+                CurrentClockMHz  = $cpu.CurrentClockSpeed
+                ExternalClockMHz = $cpu.ExtClockSpeed
+                L2CacheKB        = $cpu.L2CacheSize
+                L3CacheKB        = $cpu.L3CacheSize
+                CurrentVoltage   = $cpu.CurrentVoltage / 10.0
+                LoadPct          = $cpu.LoadPercentage
+                ProcessorId      = $cpu.ProcessorId
+                Status           = $cpu.Status
+            }
+        }
+
+        [ordered]@{
+            Processors   = @($list)
+            CoreLoad     = @($coreLoad)
+            Registry     = if ($reg) { [ordered]@{
+                MHz              = $reg.'~MHz'
+                VendorIdentifier = $reg.VendorIdentifier
+                Identifier       = $reg.Identifier
+                ProcessorName    = $reg.ProcessorNameString
+                FeatureSet       = '0x{0:X8}' -f $reg.FeatureSet
+            }} else { $null }
+        }
+    }
+}
+
+function Collect-Memory {
+    Safe-Collect 'Memory' {
+        $cs  = Get-CimInstance Win32_ComputerSystem
+        $wos = Get-CimInstance Win32_OperatingSystem
+        $totalBytes = $cs.TotalPhysicalMemory
+        $freeBytes  = $wos.FreePhysicalMemory * 1KB
+
+        $memTypeMap = @{15='SDRAM';18='DDR';19='DDR2';20='DDR2 FB-DIMM';24='DDR3';26='DDR4';34='DDR5'}
+        $ffMap      = @{8='DIMM';9='Proprietary';12='SO-DIMM';13='TSOP'}
+
+        $dimms = Get-CimInstance Win32_PhysicalMemory | ForEach-Object {
+            [ordered]@{
+                BankLabel       = $_.BankLabel
+                DeviceLocator   = $_.DeviceLocator
+                CapacityGB      = (BytesToGB $_.Capacity)
+                SpeedMHz        = $_.Speed
+                ConfigSpeedMHz  = $_.ConfiguredClockSpeed
+                MemoryType      = if ($memTypeMap.ContainsKey([int]$_.SMBIOSMemoryType)) { $memTypeMap[[int]$_.SMBIOSMemoryType] } else { "Type $($_.SMBIOSMemoryType)" }
+                FormFactor      = if ($ffMap.ContainsKey([int]$_.FormFactor)) { $ffMap[[int]$_.FormFactor] } else { "$($_.FormFactor)" }
+                Manufacturer    = $_.Manufacturer
+                PartNumber      = $_.PartNumber.Trim()
+                SerialNumber    = $_.SerialNumber
+                DataWidthBit    = $_.DataWidth
+                TotalWidthBit   = $_.TotalWidth
+                ConfigVoltage_mV= $_.ConfiguredVoltage
+                MinVoltage_mV   = $_.MinVoltage
+                MaxVoltage_mV   = $_.MaxVoltage
+            }
+        }
+
+        $array = Get-CimInstance Win32_PhysicalMemoryArray
+        $eccMap = @{3='None';4='Parity';5='Single-bit ECC';6='Multi-bit ECC';7='CRC'}
+
+        $pf = Get-CimInstance Win32_PageFileUsage
+        $pageFiles = $pf | ForEach-Object {
+            [ordered]@{ Path = $_.Name; AllocatedMB = $_.AllocatedBaseSize; UsedMB = $_.CurrentUsage; PeakMB = $_.PeakUsage }
+        }
+
+        [ordered]@{
+            TotalGB         = (BytesToGB $totalBytes)
+            AvailableGB     = (BytesToGB $freeBytes)
+            InUseGB         = [math]::Round((BytesToGB $totalBytes) - (BytesToGB $freeBytes), 2)
+            DIMMs           = @($dimms)
+            Array           = [ordered]@{
+                Tag         = $array.Tag
+                MaxCapacityGB = [math]::Round($array.MaxCapacity * 1KB / 1GB, 0)
+                TotalSlots  = $array.MemoryDevices
+                ECCType     = if ($eccMap.ContainsKey([int]$array.MemoryErrorCorrection)) { $eccMap[[int]$array.MemoryErrorCorrection] } else { "$($array.MemoryErrorCorrection)" }
+            }
+            PageFiles       = @($pageFiles)
+        }
+    }
+}
 function Collect-GPU           { Safe-Collect 'GPU'         { @{} } }
 function Collect-Storage       { Safe-Collect 'Storage'     { @{} } }
 function Collect-Network       { Safe-Collect 'Network'     { @{} } }
