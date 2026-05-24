@@ -110,14 +110,14 @@ function Collect-CPU {
             $samples = Get-Counter '\Processor(*)\% Processor Time' -SampleInterval 1 -MaxSamples 2 -ErrorAction Stop
             $coreLoad = $samples.CounterSamples |
                 Where-Object { $_.InstanceName -ne '_total' } |
-                Sort-Object InstanceName |
+                Sort-Object { [int]$_.InstanceName } |
                 ForEach-Object { [ordered]@{ Core = $_.InstanceName; LoadPct = [math]::Round($_.CookedValue,1) } }
         } catch {}
 
         $list = foreach ($cpu in $cpus) {
             [ordered]@{
                 DeviceID         = $cpu.DeviceID
-                Name             = $cpu.Name.Trim()
+                Name             = if ($cpu.Name) { $cpu.Name.Trim() } else { $null }
                 Manufacturer     = $cpu.Manufacturer
                 Caption          = $cpu.Caption
                 Architecture     = if ($archMap.ContainsKey([int]$cpu.Architecture)) { $archMap[[int]$cpu.Architecture] } else { "$($cpu.Architecture)" }
@@ -125,13 +125,13 @@ function Collect-CPU {
                 Cores            = $cpu.NumberOfCores
                 EnabledCores     = $cpu.NumberOfEnabledCore
                 LogicalProcessors= $cpu.NumberOfLogicalProcessors
-                ThreadsPerCore   = [math]::Round($cpu.NumberOfLogicalProcessors / $cpu.NumberOfCores, 0)
+                ThreadsPerCore   = if ($cpu.NumberOfCores) { [math]::Round($cpu.NumberOfLogicalProcessors / $cpu.NumberOfCores, 0) } else { $null }
                 MaxClockMHz      = $cpu.MaxClockSpeed
                 CurrentClockMHz  = $cpu.CurrentClockSpeed
                 ExternalClockMHz = $cpu.ExtClockSpeed
                 L2CacheKB        = $cpu.L2CacheSize
                 L3CacheKB        = $cpu.L3CacheSize
-                CurrentVoltage   = $cpu.CurrentVoltage / 10.0
+                CurrentVoltage   = if ($null -ne $cpu.CurrentVoltage) { $cpu.CurrentVoltage / 10.0 } else { $null }
                 LoadPct          = $cpu.LoadPercentage
                 ProcessorId      = $cpu.ProcessorId
                 Status           = $cpu.Status
@@ -172,7 +172,7 @@ function Collect-Memory {
                 MemoryType      = if ($memTypeMap.ContainsKey([int]$_.SMBIOSMemoryType)) { $memTypeMap[[int]$_.SMBIOSMemoryType] } else { "Type $($_.SMBIOSMemoryType)" }
                 FormFactor      = if ($ffMap.ContainsKey([int]$_.FormFactor)) { $ffMap[[int]$_.FormFactor] } else { "$($_.FormFactor)" }
                 Manufacturer    = $_.Manufacturer
-                PartNumber      = $_.PartNumber.Trim()
+                PartNumber      = if ($_.PartNumber) { $_.PartNumber.Trim() } else { $null }
                 SerialNumber    = $_.SerialNumber
                 DataWidthBit    = $_.DataWidth
                 TotalWidthBit   = $_.TotalWidth
@@ -182,8 +182,15 @@ function Collect-Memory {
             }
         }
 
-        $array = Get-CimInstance Win32_PhysicalMemoryArray
         $eccMap = @{3='None';4='Parity';5='Single-bit ECC';6='Multi-bit ECC';7='CRC'}
+        $arrayList = @(Get-CimInstance Win32_PhysicalMemoryArray | ForEach-Object {
+            [ordered]@{
+                Tag           = $_.Tag
+                MaxCapacityGB = [math]::Round($_.MaxCapacity * 1KB / 1GB, 0)
+                TotalSlots    = $_.MemoryDevices
+                ECCType       = if ($eccMap.ContainsKey([int]$_.MemoryErrorCorrection)) { $eccMap[[int]$_.MemoryErrorCorrection] } else { "$($_.MemoryErrorCorrection)" }
+            }
+        })
 
         $pf = Get-CimInstance Win32_PageFileUsage
         $pageFiles = $pf | ForEach-Object {
@@ -193,14 +200,9 @@ function Collect-Memory {
         [ordered]@{
             TotalGB         = (BytesToGB $totalBytes)
             AvailableGB     = (BytesToGB $freeBytes)
-            InUseGB         = [math]::Round((BytesToGB $totalBytes) - (BytesToGB $freeBytes), 2)
+            InUseGB         = if ($totalBytes -and $freeBytes) { [math]::Round((BytesToGB $totalBytes) - (BytesToGB $freeBytes), 2) } else { $null }
             DIMMs           = @($dimms)
-            Array           = [ordered]@{
-                Tag         = $array.Tag
-                MaxCapacityGB = [math]::Round($array.MaxCapacity * 1KB / 1GB, 0)
-                TotalSlots  = $array.MemoryDevices
-                ECCType     = if ($eccMap.ContainsKey([int]$array.MemoryErrorCorrection)) { $eccMap[[int]$array.MemoryErrorCorrection] } else { "$($array.MemoryErrorCorrection)" }
-            }
+            Arrays          = $arrayList
             PageFiles       = @($pageFiles)
         }
     }
