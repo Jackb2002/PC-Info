@@ -855,10 +855,77 @@ function Collect-DevEnv {
         }
     }
 }
-function Collect-Updates       { Safe-Collect 'Updates'     { @{} } }
-function Collect-Software      { Safe-Collect 'Software'    { @{} } }
-function Collect-Devices       { Safe-Collect 'Devices'     { @{} } }
-function Collect-Performance   { Safe-Collect 'Performance' { @{} } }
+function Collect-Updates {
+    Safe-Collect 'Updates' {
+        @(Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 20 | ForEach-Object {
+            $installedOn = $null
+            try { if ($_.InstalledOn) { $installedOn = $_.InstalledOn.ToString('yyyy-MM-dd') } } catch {}
+            [ordered]@{ HotFixID = $_.HotFixID; Description = $_.Description; InstalledOn = $installedOn; InstalledBy = $_.InstalledBy }
+        })
+    }
+}
+
+function Collect-Software {
+    Safe-Collect 'Software' {
+        $regPaths = @(
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*',
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'
+        )
+        @($regPaths | ForEach-Object {
+            Get-ItemProperty $_ -ErrorAction SilentlyContinue
+        } | Where-Object { $_.DisplayName } |
+        Sort-Object InstallDate -Descending |
+        ForEach-Object {
+            [ordered]@{ Name = $_.DisplayName; Version = $_.DisplayVersion; Publisher = $_.Publisher; InstallDate = $_.InstallDate }
+        })
+    }
+}
+
+function Collect-Devices {
+    Safe-Collect 'Devices' {
+        $all = Get-PnpDevice | Sort-Object Class, FriendlyName
+        $grouped = $all | Group-Object Class | Sort-Object Name | ForEach-Object {
+            [ordered]@{
+                Class   = $_.Name
+                Count   = $_.Count
+                Devices = @($_.Group | ForEach-Object {
+                    [ordered]@{ Name = $_.FriendlyName; Status = $_.Status.ToString(); InstanceId = $_.InstanceId }
+                })
+            }
+        }
+        @($grouped)
+    }
+}
+
+function Collect-Performance {
+    Safe-Collect 'Performance' {
+        $counters = @(
+            '\Memory\Available MBytes',
+            '\Memory\Pages/sec',
+            '\Memory\Page Faults/sec',
+            '\Processor(_Total)\% Processor Time',
+            '\Processor(_Total)\% Privileged Time',
+            '\Processor(_Total)\% User Time',
+            '\Processor(_Total)\% Idle Time',
+            '\System\Processor Queue Length',
+            '\System\Threads',
+            '\System\Processes',
+            '\PhysicalDisk(_Total)\Avg. Disk Queue Length',
+            '\PhysicalDisk(_Total)\Disk Reads/sec',
+            '\PhysicalDisk(_Total)\Disk Writes/sec'
+        )
+        $result = [ordered]@{}
+        try {
+            $samples = Get-Counter $counters -SampleInterval 1 -MaxSamples 1 -ErrorAction Stop
+            foreach ($s in $samples.CounterSamples) {
+                $key = ($s.Path -split '\\')[-1] -replace '[^a-zA-Z0-9]', '_'
+                $result[$key] = [math]::Round($s.CookedValue, 2)
+            }
+        } catch {}
+        $result
+    }
+}
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
