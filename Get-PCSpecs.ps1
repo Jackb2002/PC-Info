@@ -749,7 +749,112 @@ function Collect-Security {
         }
     }
 }
-function Collect-DevEnv        { Safe-Collect 'DevEnv'      { @{} } }
+function Collect-DevEnv {
+    Safe-Collect 'DevEnv' {
+        function TryCmd([string]$cmd, [string]$args) {
+            try {
+                $out = & $cmd $args.Split(' ') 2>&1
+                if ($LASTEXITCODE -eq 0 -or $out) { ($out | Out-String).Trim() } else { $null }
+            } catch { $null }
+        }
+        function HasCmd([string]$cmd) { $null -ne (Get-Command $cmd -ErrorAction SilentlyContinue) }
+
+        $dotnetSdks = @(); $dotnetRuntimes = @()
+        if (HasCmd 'dotnet') {
+            try { $dotnetSdks     = @(dotnet --list-sdks     2>&1 | Where-Object { $_ -match '\d' }) } catch {}
+            try { $dotnetRuntimes = @(dotnet --list-runtimes 2>&1 | Where-Object { $_ -match '\d' }) } catch {}
+        }
+
+        $node   = if (HasCmd 'node')   { TryCmd 'node'   '--version' }  else { $null }
+        $npm    = if (HasCmd 'npm')    { TryCmd 'npm'    '--version' }  else { $null }
+        $npmGlobals = @()
+        if (HasCmd 'npm') {
+            try { $npmGlobals = @(npm list -g --depth 0 2>&1 | Where-Object { $_ -match '^\S' -and $_ -notmatch '^/' }) } catch {}
+        }
+
+        $python  = if (HasCmd 'python') { TryCmd 'python' '--version' } else { $null }
+        $pip     = if (HasCmd 'pip')    { TryCmd 'pip'    '--version' } else { $null }
+        $pipPkgs = @()
+        if (HasCmd 'pip') {
+            try { $pipPkgs = @(pip list --format=columns 2>&1 | Select-Object -Skip 2) } catch {}
+        }
+
+        $java  = if (HasCmd 'java')  { TryCmd 'java'  '-version' } else { $null }
+        $go    = if (HasCmd 'go')    { TryCmd 'go'    'version'  } else { $null }
+        $rustc = if (HasCmd 'rustc') { TryCmd 'rustc' '--version'} else { $null }
+        $cargo = if (HasCmd 'cargo') { TryCmd 'cargo' '--version'} else { $null }
+
+        $gitConfig = @{}
+        if (HasCmd 'git') {
+            try {
+                git config --global --list 2>&1 | ForEach-Object {
+                    if ($_ -match '^(.+?)=(.*)$') { $gitConfig[$Matches[1]] = $Matches[2] }
+                }
+            } catch {}
+        }
+
+        $vscodeExts = @()
+        if (HasCmd 'code') {
+            try { $vscodeExts = @(code --list-extensions 2>&1) } catch {}
+        }
+
+        $vsInstalls = @()
+        $vsRegPaths = @(
+            'HKLM:\SOFTWARE\WOW6432Node\Microsoft\VisualStudio\SxS\VS7',
+            'HKLM:\SOFTWARE\Microsoft\VisualStudio\SxS\VS7'
+        )
+        foreach ($p in $vsRegPaths) {
+            try {
+                $props = Get-ItemProperty $p -ErrorAction Stop
+                $props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object {
+                    $vsInstalls += [ordered]@{ Version = $_.Name; InstallPath = $_.Value }
+                }
+            } catch {}
+        }
+
+        $wsl = @()
+        if (HasCmd 'wsl') {
+            try {
+                $wslOut = wsl --list --verbose 2>&1
+                $wsl = @($wslOut | Where-Object { $_ -match '\S' } | ForEach-Object { $_.Trim() })
+            } catch {}
+        }
+
+        $sensitiveKeys = 'KEY','SECRET','TOKEN','PASSWORD','PASS','CREDENTIAL','APIKEY','API_KEY'
+        $envVars = [ordered]@{}
+        [System.Environment]::GetEnvironmentVariables() | ForEach-Object {
+            $_.GetEnumerator() | Sort-Object Name | ForEach-Object {
+                $isSensitive = $sensitiveKeys | Where-Object { $_.Name -like "*$_*" }
+                if (-not $isSensitive) { $envVars[$_.Name] = $_.Value }
+            }
+        }
+
+        $pathEntries = $env:PATH -split ';' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
+        $dups = $pathEntries | Group-Object | Where-Object { $_.Count -gt 1 } | Select-Object -ExpandProperty Name
+
+        [ordered]@{
+            DotNetSDKs       = $dotnetSdks
+            DotNetRuntimes   = $dotnetRuntimes
+            NodeVersion      = $node
+            NpmVersion       = $npm
+            NpmGlobalPkgs    = $npmGlobals
+            PythonVersion    = $python
+            PipVersion       = $pip
+            PipPackages      = $pipPkgs
+            JavaVersion      = $java
+            GoVersion        = $go
+            RustcVersion     = $rustc
+            CargoVersion     = $cargo
+            GitConfig        = $gitConfig
+            VSCodeExtensions = $vscodeExts
+            VisualStudio     = $vsInstalls
+            WSL              = $wsl
+            PathEntries      = $pathEntries
+            PathDuplicates   = $dups
+            EnvVars          = $envVars
+        }
+    }
+}
 function Collect-Updates       { Safe-Collect 'Updates'     { @{} } }
 function Collect-Software      { Safe-Collect 'Software'    { @{} } }
 function Collect-Devices       { Safe-Collect 'Devices'     { @{} } }
