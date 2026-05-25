@@ -355,7 +355,126 @@ function Collect-Storage {
         }
     }
 }
-function Collect-Network       { Safe-Collect 'Network'     { @{} } }
+function Collect-Network {
+    Safe-Collect 'Network' {
+        $allNics = Get-CimInstance Win32_NetworkAdapter | Sort-Object NetConnectionID
+        $ipNics  = Get-CimInstance Win32_NetworkAdapterConfiguration | Where-Object { $_.IPEnabled }
+
+        $adapterList = $allNics | ForEach-Object {
+            $speedMbps = if ($_.Speed) { [math]::Round($_.Speed / 1MB, 0) } else { $null }
+            [ordered]@{
+                Name            = $_.Name
+                MAC             = $_.MACAddress
+                SpeedMbps       = $speedMbps
+                Enabled         = $_.NetEnabled
+                ConnectionID    = $_.NetConnectionID
+                AdapterType     = $_.AdapterType
+                Manufacturer    = $_.Manufacturer
+                PNPDeviceID     = $_.PNPDeviceID
+            }
+        }
+
+        $activeAdapters = $ipNics | ForEach-Object {
+            [ordered]@{
+                Index           = $_.Index
+                Description     = $_.Description
+                MAC             = $_.MACAddress
+                IPAddresses     = $_.IPAddress
+                Subnets         = $_.IPSubnet
+                DefaultGateway  = $_.DefaultIPGateway
+                DNSServers      = $_.DNSServerSearchOrder
+                DNSDomain       = $_.DNSDomain
+                DHCPEnabled     = $_.DHCPEnabled
+                DHCPServer      = $_.DHCPServer
+                MTU             = $_.MTU
+            }
+        }
+
+        $tcpConns = @()
+        try {
+            $tcpConns = Get-NetTCPConnection -ErrorAction Stop | ForEach-Object {
+                $procName = try { (Get-Process -Id $_.OwningProcess -ErrorAction Stop).Name } catch { "PID $($_.OwningProcess)" }
+                [ordered]@{
+                    LocalAddress  = $_.LocalAddress
+                    LocalPort     = $_.LocalPort
+                    RemoteAddress = $_.RemoteAddress
+                    RemotePort    = $_.RemotePort
+                    State         = $_.State.ToString()
+                    Process       = $procName
+                    PID           = $_.OwningProcess
+                }
+            }
+        } catch {}
+
+        $listeningPorts = @()
+        try {
+            $tcpListening = Get-NetTCPConnection -State Listen -ErrorAction Stop | ForEach-Object {
+                $procName = try { (Get-Process -Id $_.OwningProcess -ErrorAction Stop).Name } catch { "PID $($_.OwningProcess)" }
+                [ordered]@{ Port = $_.LocalPort; Address = $_.LocalAddress; Process = $procName; PID = $_.OwningProcess; Protocol = 'TCP' }
+            } | Sort-Object Port
+            $udpPorts = Get-NetUDPEndpoint -ErrorAction Stop | ForEach-Object {
+                $procName = try { (Get-Process -Id $_.OwningProcess -ErrorAction Stop).Name } catch { "PID $($_.OwningProcess)" }
+                [ordered]@{ Port = $_.LocalPort; Address = $_.LocalAddress; Process = $procName; PID = $_.OwningProcess; Protocol = 'UDP' }
+            } | Sort-Object Port
+            $listeningPorts = @($tcpListening) + @($udpPorts)
+        } catch {}
+
+        $routes = @()
+        try {
+            $routes = Get-NetRoute -ErrorAction Stop | ForEach-Object {
+                [ordered]@{
+                    Destination   = $_.DestinationPrefix
+                    NextHop       = $_.NextHop
+                    InterfaceAlias= $_.InterfaceAlias
+                    Metric        = $_.RouteMetric
+                    Protocol      = $_.Protocol.ToString()
+                }
+            }
+        } catch {}
+
+        $arp = @()
+        try {
+            $arp = Get-NetNeighbor -ErrorAction Stop | Where-Object { $_.LinkLayerAddress -ne '00-00-00-00-00-00' } | ForEach-Object {
+                [ordered]@{
+                    IPAddress    = $_.IPAddress
+                    MAC          = $_.LinkLayerAddress
+                    State        = $_.State.ToString()
+                    Interface    = $_.InterfaceAlias
+                }
+            }
+        } catch {}
+
+        $dnsCache = @()
+        try {
+            $dnsCache = Get-DnsClientCache -ErrorAction Stop | Select-Object -First 50 | ForEach-Object {
+                [ordered]@{ Entry = $_.Entry; Name = $_.Name; Type = $_.Type; TTL = $_.TimeToLive; Data = $_.Data }
+            }
+        } catch {}
+
+        $dnsConfig = @()
+        try {
+            $dnsConfig = Get-DnsClient -ErrorAction Stop | ForEach-Object {
+                [ordered]@{
+                    Interface        = $_.InterfaceAlias
+                    ConnectionSpecificSuffix = $_.ConnectionSpecificSuffix
+                    SearchSuffixes   = $_.SearchSuffixes
+                    RegisterThisConnectionsAddress = $_.RegisterThisConnectionsAddress
+                }
+            }
+        } catch {}
+
+        [ordered]@{
+            AllAdapters    = @($adapterList)
+            ActiveAdapters = @($activeAdapters)
+            TCPConnections = @($tcpConns)
+            ListeningPorts = @($listeningPorts)
+            RoutingTable   = @($routes)
+            ARPNeighbours  = @($arp)
+            DNSCache       = @($dnsCache)
+            DNSConfig      = @($dnsConfig)
+        }
+    }
+}
 function Collect-Audio         { Safe-Collect 'Audio'       { @{} } }
 function Collect-Input         { Safe-Collect 'Input'       { @{} } }
 function Collect-Chassis       { Safe-Collect 'Chassis'     { @{} } }
