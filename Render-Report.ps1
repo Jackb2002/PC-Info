@@ -497,10 +497,115 @@ function Render-Security($d) {
     (SubSection 'Local Groups'      (DataTable $groupHeaders $groupRows) $true) +
     (SubSection 'UAC'               (KVTable $uacRows))
 }
-function Render-DevEnv($d)      { if ($d.error) { return ErrorCard $d.error }; '<p>DevEnv stub</p>' }
-function Render-Devices($d)     { if ($d.error) { return ErrorCard $d.error }; '<p>Devices stub</p>' }
-function Render-Performance($d) { if ($d.error) { return ErrorCard $d.error }; '<p>Performance stub</p>' }
-function Render-UpdatesSoftware($u, $s) { '<p>Updates stub</p>' }
+function Render-DevEnv($d) {
+    if ($d.error) { return ErrorCard $d.error }
+
+    function VersionRow([string]$label, $ver) {
+        if (-not $ver) { return KV $label (Badge 'Not found' 'neutral') }
+        KV $label "<span class='mono'>$( HtmlEncode $ver)</span>"
+    }
+
+    $runtimeRows = @(
+        (VersionRow 'Node.js'  $d.NodeVersion),
+        (VersionRow 'npm'      $d.NpmVersion),
+        (VersionRow 'Python'   $d.PythonVersion),
+        (VersionRow 'pip'      $d.PipVersion),
+        (VersionRow 'Java'     $d.JavaVersion),
+        (VersionRow 'Go'       $d.GoVersion),
+        (VersionRow 'rustc'    $d.RustcVersion),
+        (VersionRow 'cargo'    $d.CargoVersion)
+    )
+
+    $sdkHeaders = @('.NET SDK')
+    $sdkRows = $d.DotNetSDKs | ForEach-Object { @("$_") }
+
+    $rtHeaders = @('.NET Runtime')
+    $rtRows = $d.DotNetRuntimes | ForEach-Object { @("$_") }
+
+    $vsHtml = ''
+    if ($d.VisualStudio -and $d.VisualStudio.Count) {
+        $vsHeaders = @('Version','Install Path')
+        $vsRows = $d.VisualStudio | ForEach-Object { @($_.Version, $_.InstallPath) }
+        $vsHtml = SubSection 'Visual Studio' (DataTable $vsHeaders $vsRows)
+    }
+
+    $extHeaders = @('Extension')
+    $extRows = $d.VSCodeExtensions | ForEach-Object { @("$_") }
+
+    $wslContent = if ($d.WSL -and $d.WSL.Count) {
+        "<pre style='font-family:var(--mono);font-size:12px;color:var(--text)'>" +
+        (HtmlEncode ($d.WSL -join "`n")) + "</pre>"
+    } else { "<p style='color:var(--muted)'>WSL not present or no distros</p>" }
+    $wslHtml = SubSection 'WSL Distros' $wslContent $true
+
+    $gitRows = @()
+    if ($d.GitConfig) {
+        $gitRows = $d.GitConfig.PSObject.Properties | ForEach-Object { KV $_.Name "<span class='mono'>$( HtmlEncode $_.Value)</span>" }
+    }
+
+    $pathRows = $d.PathEntries | ForEach-Object {
+        $isDup = $d.PathDuplicates -contains $_
+        $badge = if ($isDup) { ' ' + (Badge 'duplicate' 'warn') } else { '' }
+        "<tr><td class='kv-value'><span class='mono'>$(HtmlEncode $_)</span>$badge</td></tr>"
+    }
+    $pathHtml = "<table class='kv-table'>$($pathRows -join '')</table>"
+
+    $envHeaders = @('Variable','Value')
+    $envRows = @()
+    if ($d.EnvVars) {
+        $envRows = $d.EnvVars.PSObject.Properties | Sort-Object Name | ForEach-Object {
+            @($_.Name, $_.Value)
+        }
+    }
+
+    (SubSection 'Language Runtimes'  (KVTable $runtimeRows)) +
+    (SubSection '.NET SDKs'          (DataTable $sdkHeaders $sdkRows) $true) +
+    (SubSection '.NET Runtimes'      (DataTable $rtHeaders  $rtRows)  $true) +
+    $vsHtml +
+    (SubSection 'VS Code Extensions' (DataTable $extHeaders $extRows) $true) +
+    $wslHtml +
+    (SubSection 'Git Config'         (KVTable $gitRows)               $true) +
+    (SubSection 'PATH Entries'       $pathHtml                        $true) +
+    (SubSection 'Environment Vars'   (DataTable $envHeaders $envRows) $true)
+}
+
+function Render-Devices($d) {
+    if ($d.error) { return ErrorCard $d.error }
+    $out = ''
+    foreach ($group in $d) {
+        $headers = @('Device Name','Status')
+        $rows = $group.Devices | ForEach-Object {
+            $badge = switch ($_.Status) {
+                'OK'      { Badge 'OK'      'ok' }
+                'Error'   { Badge 'Error'   'error' }
+                'Unknown' { Badge 'Unknown' 'warn' }
+                default   { Badge $_.Status 'neutral' }
+            }
+            @($_.Name, $badge)
+        }
+        $out += SubSection "$($group.Class) ($($group.Count))" (DataTable $headers $rows) $true
+    }
+    $out
+}
+
+function Render-Performance($d) {
+    if ($d.error) { return ErrorCard $d.error }
+    $rows = $d.PSObject.Properties | ForEach-Object {
+        KV ($_.Name -replace '_', ' ') $_.Value
+    }
+    KVTable $rows
+}
+
+function Render-UpdatesSoftware($updates, $software) {
+    $updHeaders = @('KB','Type','Installed','By')
+    $updRows = $updates | ForEach-Object { @($_.HotFixID, $_.Description, $_.InstalledOn, $_.InstalledBy) }
+
+    $swHeaders = @('Name','Version','Publisher','Install Date')
+    $swRows = $software | Select-Object -First 200 | ForEach-Object { @($_.Name, $_.Version, $_.Publisher, $_.InstallDate) }
+
+    (SubSection 'Windows Updates (last 20)' (DataTable $updHeaders $updRows)) +
+    (SubSection 'Installed Software'        (DataTable $swHeaders  $swRows) $true)
+}
 
 # ── CSS ───────────────────────────────────────────────────────────────────────
 
