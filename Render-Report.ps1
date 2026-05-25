@@ -247,8 +247,106 @@ function Render-GPU($d) {
     }
     $out
 }
-function Render-Storage($d)     { if ($d.error) { return ErrorCard $d.error }; '<p>Storage stub</p>' }
-function Render-Network($d)     { if ($d.error) { return ErrorCard $d.error }; '<p>Network stub</p>' }
+function Render-Storage($d) {
+    if ($d.error) { return ErrorCard $d.error }
+
+    $diskHeaders = @('Model','Interface','Size GB','Partitions','Firmware','Serial','Status')
+    $diskRows = $d.PhysicalDisks | ForEach-Object {
+        $badge = if ($_.Status -eq 'OK') { Badge 'OK' 'ok' } else { Badge $_.Status 'error' }
+        @($_.Model, $_.Interface, $_.SizeGB, $_.Partitions, $_.Firmware, $_.SerialNumber, $badge)
+    }
+
+    $volHeaders = @('Drive','Label','FS','Size GB','Free GB','Used GB','% Free')
+    $volRows = $d.LogicalDrives | ForEach-Object {
+        $pct = $_.FreePct
+        $badge = if ($pct -gt 20) { Badge "$pct%" 'ok' } elseif ($pct -gt 10) { Badge "$pct%" 'warn' } else { Badge "$pct%" 'error' }
+        @($_.DeviceID, $_.VolumeName, $_.FileSystem, $_.SizeGB, $_.FreeGB, $_.UsedGB, $badge)
+    }
+
+    $healthOut = ''
+    foreach ($pd in $d.Health) {
+        $hBadge = if ($pd.HealthStatus -eq 'Healthy') { Badge 'Healthy' 'ok' } else { Badge $pd.HealthStatus 'warn' }
+        $rows = @(
+            (KV 'Media Type'    $pd.MediaType),
+            (KV 'Bus Type'      $pd.BusType),
+            (KV 'Health'        $hBadge),
+            (KV 'Status'        $pd.OperationalStatus),
+            (KV 'Size'          "$($pd.SizeGB) GB"),
+            (KV 'Firmware'      $pd.Firmware),
+            (KV 'Serial'        $pd.SerialNumber)
+        )
+        if ($pd.Reliability -and ($pd.Reliability | Get-Member -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
+            $r = $pd.Reliability
+            $rows += (KV 'Temperature'   "$($r.TempC) C")
+            $rows += (KV 'Wear'          "$($r.WearPct)%")
+            $rows += (KV 'Power On Hrs'  $r.PowerOnHours)
+        }
+        $healthOut += SubSection "Health: $($pd.FriendlyName)" (KVTable $rows)
+    }
+
+    (SubSection 'Physical Disks'  (DataTable $diskHeaders $diskRows)) +
+    (SubSection 'Logical Drives'  (DataTable $volHeaders  $volRows)) +
+    $healthOut
+}
+function Render-Network($d) {
+    if ($d.error) { return ErrorCard $d.error }
+
+    $adapterHeaders = @('Name','MAC','Speed Mbps','Enabled')
+    $adapterRows = $d.AllAdapters | ForEach-Object {
+        $enBadge = if ($_.Enabled) { Badge 'Yes' 'ok' } else { Badge 'No' 'neutral' }
+        @($_.Name, $_.MAC, $_.SpeedMbps, $enBadge)
+    }
+
+    $activeOut = ''
+    foreach ($a in $d.ActiveAdapters) {
+        $rows = @(
+            (KV 'MAC'            $a.MAC),
+            (KV 'IP Addresses'   ($a.IPAddresses -join ', ')),
+            (KV 'Subnets'        ($a.Subnets -join ', ')),
+            (KV 'Gateway'        ($a.DefaultGateway -join ', ')),
+            (KV 'DNS Servers'    ($a.DNSServers -join ', ')),
+            (KV 'DNS Domain'     $a.DNSDomain),
+            (KV 'DHCP Enabled'   $a.DHCPEnabled),
+            (KV 'DHCP Server'    $a.DHCPServer),
+            (KV 'MTU'            $a.MTU)
+        )
+        $activeOut += SubSection "Active: $($a.Description)" (KVTable $rows)
+    }
+
+    $tcpHeaders = @('Local','Remote','State','Process')
+    $tcpRows = $d.TCPConnections | Select-Object -First 100 | ForEach-Object {
+        $stateBadge = switch ($_.State) {
+            'Established' { Badge $_.State 'ok' }
+            'Listen'      { Badge $_.State 'neutral' }
+            'TimeWait'    { Badge $_.State 'warn' }
+            default       { Badge $_.State 'neutral' }
+        }
+        @("$($_.LocalAddress):$($_.LocalPort)", "$($_.RemoteAddress):$($_.RemotePort)", $stateBadge, $_.Process)
+    }
+
+    $listenHeaders = @('Port','Address','Process','Protocol')
+    $listenRows = $d.ListeningPorts | Sort-Object Port | ForEach-Object {
+        $proto = if ($_.Protocol) { $_.Protocol } else { 'TCP' }
+        @($_.Port, $_.Address, $_.Process, $proto)
+    }
+
+    $routeHeaders = @('Destination','Next Hop','Interface','Metric','Protocol')
+    $routeRows = $d.RoutingTable | ForEach-Object { @($_.Destination, $_.NextHop, $_.InterfaceAlias, $_.Metric, $_.Protocol) }
+
+    $arpHeaders = @('IP Address','MAC','State','Interface')
+    $arpRows = $d.ARPNeighbours | ForEach-Object { @($_.IPAddress, $_.MAC, $_.State, $_.Interface) }
+
+    $dnsHeaders = @('Entry','Type','TTL','Data')
+    $dnsRows = $d.DNSCache | Select-Object -First 50 | ForEach-Object { @($_.Entry, $_.Type, $_.TTL, $_.Data) }
+
+    (SubSection 'All Adapters'     (DataTable $adapterHeaders $adapterRows)) +
+    $activeOut +
+    (SubSection 'TCP Connections'  (DataTable $tcpHeaders  $tcpRows)     $true) +
+    (SubSection 'Listening Ports'  (DataTable $listenHeaders $listenRows) $true) +
+    (SubSection 'Routing Table'    (DataTable $routeHeaders $routeRows)   $true) +
+    (SubSection 'ARP Neighbours'   (DataTable $arpHeaders   $arpRows)     $true) +
+    (SubSection 'DNS Cache'        (DataTable $dnsHeaders   $dnsRows)     $true)
+}
 function Render-Peripherals($audio, $input, $chassis, $battery, $cache) { '<p>Peripherals stub</p>' }
 function Render-SystemState($d) { if ($d.error) { return ErrorCard $d.error }; '<p>SystemState stub</p>' }
 function Render-Security($d)    { if ($d.error) { return ErrorCard $d.error }; '<p>Security stub</p>' }
