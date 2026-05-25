@@ -537,7 +537,97 @@ function Collect-CPUCache {
         })
     }
 }
-function Collect-SystemState   { Safe-Collect 'SystemState' { @{} } }
+function Collect-SystemState {
+    Safe-Collect 'SystemState' {
+        $services = @(Get-Service | ForEach-Object {
+            [ordered]@{ Name = $_.Name; DisplayName = $_.DisplayName; Status = $_.Status.ToString(); StartType = $_.StartType.ToString() }
+        } | Sort-Object Status, Name)
+
+        $startupWMI = @(Get-CimInstance Win32_StartupCommand | ForEach-Object {
+            [ordered]@{ Name = $_.Name; Command = $_.Command; Location = $_.Location; User = $_.User }
+        })
+        $startupReg = @()
+        $regRunPaths = @(
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Run',
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\RunOnce',
+            'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
+        )
+        foreach ($path in $regRunPaths) {
+            try {
+                $props = Get-ItemProperty $path -ErrorAction Stop
+                $props.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object {
+                    $startupReg += [ordered]@{ Name = $_.Name; Command = $_.Value; Location = $path }
+                }
+            } catch {}
+        }
+
+        $tasks = @()
+        try {
+            $tasks = @(Get-ScheduledTask -ErrorAction Stop |
+                Where-Object { $_.TaskPath -notlike '\Microsoft\*' } |
+                ForEach-Object {
+                    $info = $_ | Get-ScheduledTaskInfo -ErrorAction SilentlyContinue
+                    $lastRun = $null; $nextRun = $null
+                    try { if ($info.LastRunTime)  { $lastRun = $info.LastRunTime.ToString('yyyy-MM-dd HH:mm:ss') } } catch {}
+                    try { if ($info.NextRunTime)  { $nextRun = $info.NextRunTime.ToString('yyyy-MM-dd HH:mm:ss') } } catch {}
+                    [ordered]@{
+                        Name        = $_.TaskName
+                        Path        = $_.TaskPath
+                        State       = $_.State.ToString()
+                        LastRunTime = $lastRun
+                        LastResult  = $info.LastTaskResult
+                        NextRunTime = $nextRun
+                        Triggers    = ($_.Triggers | ForEach-Object { $_.CimClass.CimClassName }) -join ', '
+                    }
+                })
+        } catch {}
+
+        $procs = @()
+        try {
+            $procs = @(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 30 | ForEach-Object {
+                $startTime = $null
+                try { $startTime = $_.StartTime.ToString('yyyy-MM-dd HH:mm:ss') } catch {}
+                [ordered]@{
+                    Name         = $_.Name
+                    PID          = $_.Id
+                    WorkingSetMB = [math]::Round($_.WorkingSet64 / 1MB, 1)
+                    PrivateMB    = [math]::Round($_.PrivateMemorySize64 / 1MB, 1)
+                    CPUTimeSec   = [math]::Round($_.CPU, 1)
+                    StartTime    = $startTime
+                }
+            })
+        } catch {}
+
+        $events = @()
+        try {
+            $since = (Get-Date).AddDays(-7)
+            $events = @(Get-WinEvent -FilterHashtable @{
+                LogName   = 'System','Application'
+                Level     = 1,2,3
+                StartTime = $since
+            } -MaxEvents 50 -ErrorAction Stop | ForEach-Object {
+                [ordered]@{
+                    Time    = $_.TimeCreated.ToString('yyyy-MM-dd HH:mm:ss')
+                    Log     = $_.LogName
+                    Level   = $_.LevelDisplayName
+                    Source  = $_.ProviderName
+                    EventId = $_.Id
+                    Message = $_.Message.Substring(0, [Math]::Min(200, $_.Message.Length))
+                }
+            })
+        } catch {}
+
+        [ordered]@{
+            Services       = $services
+            StartupWMI     = $startupWMI
+            StartupReg     = $startupReg
+            ScheduledTasks = $tasks
+            TopProcesses   = $procs
+            EventLog       = $events
+        }
+    }
+}
 function Collect-Security      { Safe-Collect 'Security'    { @{} } }
 function Collect-DevEnv        { Safe-Collect 'DevEnv'      { @{} } }
 function Collect-Updates       { Safe-Collect 'Updates'     { @{} } }
