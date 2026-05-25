@@ -628,7 +628,127 @@ function Collect-SystemState {
         }
     }
 }
-function Collect-Security      { Safe-Collect 'Security'    { @{} } }
+function Collect-Security {
+    Safe-Collect 'Security' {
+        $defender = @{}
+        try {
+            $mp = Get-MpComputerStatus -ErrorAction Stop
+            $avSigDate = $null; $lastFull = $null; $lastQuick = $null
+            try { if ($mp.AntivirusSignatureLastUpdated) { $avSigDate = $mp.AntivirusSignatureLastUpdated.ToString('yyyy-MM-dd') } } catch {}
+            try { if ($mp.FullScanEndTime)  { $lastFull  = $mp.FullScanEndTime.ToString('yyyy-MM-dd HH:mm:ss') } } catch {}
+            try { if ($mp.QuickScanEndTime) { $lastQuick = $mp.QuickScanEndTime.ToString('yyyy-MM-dd HH:mm:ss') } } catch {}
+            $defender = [ordered]@{
+                RealTimeProtection     = $mp.RealTimeProtectionEnabled
+                AntivirusEnabled       = $mp.AntivirusEnabled
+                AntispywareEnabled     = $mp.AntispywareEnabled
+                AVSignatureVersion     = $mp.AntivirusSignatureVersion
+                AVSignatureDate        = $avSigDate
+                ASSignatureVersion     = $mp.AntispywareSignatureVersion
+                LastFullScan           = $lastFull
+                LastQuickScan          = $lastQuick
+                AMServiceVersion       = $mp.AMServiceVersion
+                AMEngineVersion        = $mp.AMEngineVersion
+                TamperProtection       = $mp.IsTamperProtected
+            }
+        } catch {}
+
+        $fwProfiles = @()
+        try {
+            $fwProfiles = @(Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object {
+                [ordered]@{
+                    Profile         = $_.Name
+                    Enabled         = $_.Enabled
+                    DefaultInbound  = $_.DefaultInboundAction.ToString()
+                    DefaultOutbound = $_.DefaultOutboundAction.ToString()
+                    LogFileName     = $_.LogFileName
+                }
+            })
+        } catch {}
+
+        $fwRules = @()
+        try {
+            $fwRules = @(Get-NetFirewallRule -Enabled True -ErrorAction Stop |
+                Where-Object { $_.Owner -ne 'Microsoft' -or $_.Group -eq '' } |
+                Select-Object -First 200 |
+                ForEach-Object {
+                    $portFilter = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
+                    $addrFilter = $_ | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue
+                    [ordered]@{
+                        Name          = $_.DisplayName
+                        Direction     = $_.Direction.ToString()
+                        Action        = $_.Action.ToString()
+                        Protocol      = $portFilter.Protocol
+                        LocalPort     = $portFilter.LocalPort
+                        RemoteAddress = $addrFilter.RemoteAddress
+                        Profile       = $_.Profile.ToString()
+                        Group         = $_.Group
+                    }
+                })
+        } catch {}
+
+        $bitlocker = @()
+        try {
+            $bitlocker = @(Get-BitLockerVolume -ErrorAction Stop | ForEach-Object {
+                [ordered]@{
+                    MountPoint       = $_.MountPoint
+                    ProtectionStatus = $_.ProtectionStatus.ToString()
+                    EncryptionMethod = $_.EncryptionMethod.ToString()
+                    LockStatus       = $_.LockStatus.ToString()
+                    VolumeType       = $_.VolumeType.ToString()
+                }
+            })
+        } catch {}
+
+        $localUsers = @()
+        try {
+            $localUsers = @(Get-LocalUser -ErrorAction Stop | ForEach-Object {
+                $lastLogon = $null
+                try { if ($_.LastLogon) { $lastLogon = $_.LastLogon.ToString('yyyy-MM-dd HH:mm:ss') } } catch {}
+                [ordered]@{
+                    Name               = $_.Name
+                    Enabled            = $_.Enabled
+                    LastLogon          = $lastLogon
+                    PasswordRequired   = $_.PasswordRequired
+                    PasswordChangeable = $_.UserMayChangePassword
+                    NeverExpires       = $_.PasswordNeverExpires
+                    Description        = $_.Description
+                }
+            })
+        } catch {}
+
+        $localGroups = @()
+        try {
+            $localGroups = @(Get-LocalGroup -ErrorAction Stop | ForEach-Object {
+                $members = @()
+                try { $members = @(Get-LocalGroupMember $_.Name -ErrorAction Stop | Select-Object -ExpandProperty Name) } catch {}
+                [ordered]@{ Name = $_.Name; Description = $_.Description; Members = $members }
+            })
+        } catch {}
+
+        $uacMap = @{0='Never notify';1='Notify app changes (no dim)';2='Notify app changes (dim)';5='Always notify'}
+        $uac = @{}
+        try {
+            $uacReg  = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction Stop
+            $consent = [int]$uacReg.ConsentPromptBehaviorAdmin
+            $uac = [ordered]@{
+                EnableLUA                  = [bool]$uacReg.EnableLUA
+                ConsentPromptBehaviorAdmin = $consent
+                Description                = if ($uacMap.ContainsKey($consent)) { $uacMap[$consent] } else { "Level $consent" }
+                PromptOnSecureDesktop      = [bool]$uacReg.PromptOnSecureDesktop
+            }
+        } catch {}
+
+        [ordered]@{
+            Defender    = $defender
+            FWProfiles  = $fwProfiles
+            FWRules     = $fwRules
+            BitLocker   = $bitlocker
+            LocalUsers  = $localUsers
+            LocalGroups = $localGroups
+            UAC         = $uac
+        }
+    }
+}
 function Collect-DevEnv        { Safe-Collect 'DevEnv'      { @{} } }
 function Collect-Updates       { Safe-Collect 'Updates'     { @{} } }
 function Collect-Software      { Safe-Collect 'Software'    { @{} } }
