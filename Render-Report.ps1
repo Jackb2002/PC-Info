@@ -30,6 +30,12 @@ function HtmlEncode([string]$s) {
     [System.Net.WebUtility]::HtmlEncode($s)
 }
 
+# HtmlSafe: encodes plain text, but passes through values that are already HTML
+function HtmlSafe($s) {
+    $str = "$s"
+    if ($str.TrimStart().StartsWith('<')) { $str } else { HtmlEncode $str }
+}
+
 function Badge([string]$text, [string]$type = 'neutral') {
     # type: ok | warn | error | neutral
     "<span class='badge badge-$type'>$(HtmlEncode $text)</span>"
@@ -37,17 +43,27 @@ function Badge([string]$text, [string]$type = 'neutral') {
 
 function KV([string]$label, $value) {
     if ($null -eq $value -or "$value" -eq '') { return '' }
-    "<tr><td class='kv-label'>$(HtmlEncode $label)</td><td class='kv-value'>$(HtmlEncode "$value")</td></tr>"
+    "<tr><td class='kv-label'>$(HtmlEncode $label)</td><td class='kv-value'>$(HtmlSafe "$value")</td></tr>"
 }
 
 function KVTable([array]$rows) {
     "<table class='kv-table'>$($rows -join '')</table>"
 }
 
-function DataTable([string[]]$headers, [array]$rows) {
+function DataTable([string[]]$headers, $rows) {
+    # Pipeline ForEach-Object { @($a,$b) } unrolls inner arrays — rechunk if needed
+    $allRows = @($rows)
+    if ($allRows.Count -gt 0 -and $allRows[0] -isnot [array] -and $headers.Length -gt 1) {
+        $chunked = [System.Collections.Generic.List[object[]]]::new()
+        for ($i = 0; $i -lt $allRows.Count; $i += $headers.Length) {
+            $end = [math]::Min($i + $headers.Length - 1, $allRows.Count - 1)
+            $chunked.Add($allRows[$i..$end])
+        }
+        $allRows = $chunked.ToArray()
+    }
     $th = ($headers | ForEach-Object { "<th>$(HtmlEncode $_)</th>" }) -join ''
-    $tbody = ($rows | ForEach-Object {
-        $cells = ($_ | ForEach-Object { "<td>$(HtmlEncode "$_")</td>" }) -join ''
+    $tbody = ($allRows | ForEach-Object {
+        $cells = ($_ | ForEach-Object { "<td>$(HtmlSafe $_)</td>" }) -join ''
         "<tr>$cells</tr>"
     }) -join ''
     "<div class='table-wrap'><table class='data-table'><thead><tr>$th</tr></thead><tbody>$tbody</tbody></table></div>"
@@ -223,7 +239,7 @@ function Render-GPU($d) {
     foreach ($gpu in $d.GPUs) {
         $badge = if ($gpu.Status -eq 'OK') { Badge 'OK' 'ok' } else { Badge $gpu.Status 'error' }
         $rows = @(
-            (KV 'Name'           "$($gpu.Name) $badge"),
+            (KV 'Name'           "<span>$(HtmlEncode $gpu.Name)</span> $badge"),
             (KV 'Adapter RAM'    "$($gpu.AdapterRAMGB) GB"),
             (KV 'DAC Type'       $gpu.AdapterDACType),
             (KV 'Video Proc'     $gpu.VideoProcessor),
@@ -570,7 +586,7 @@ function Render-DevEnv($d) {
 }
 
 function Render-Devices($d) {
-    if ($d.error) { return ErrorCard $d.error }
+    if ($d -isnot [array] -and $d.error) { return ErrorCard $d.error }
     $out = ''
     foreach ($group in $d) {
         $headers = @('Device Name','Status')
