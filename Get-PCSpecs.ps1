@@ -475,11 +475,68 @@ function Collect-Network {
         }
     }
 }
-function Collect-Audio         { Safe-Collect 'Audio'       { @{} } }
-function Collect-Input         { Safe-Collect 'Input'       { @{} } }
-function Collect-Chassis       { Safe-Collect 'Chassis'     { @{} } }
-function Collect-Battery       { Safe-Collect 'Battery'     { @{} } }
-function Collect-CPUCache      { Safe-Collect 'CPUCache'    { @{} } }
+function Collect-Audio {
+    Safe-Collect 'Audio' {
+        @(Get-CimInstance Win32_SoundDevice | ForEach-Object {
+            [ordered]@{ Name = $_.Name; Manufacturer = $_.Manufacturer; Status = $_.Status; PNPDeviceID = $_.PNPDeviceID }
+        })
+    }
+}
+
+function Collect-Input {
+    Safe-Collect 'Input' {
+        $keyboards = @(Get-CimInstance Win32_Keyboard | ForEach-Object {
+            [ordered]@{ Name = $_.Name; Layout = $_.Layout; FunctionKeys = $_.NumberOfFunctionKeys }
+        })
+        $pointing = @(Get-CimInstance Win32_PointingDevice | ForEach-Object {
+            [ordered]@{ Name = $_.Name; Manufacturer = $_.Manufacturer; Buttons = $_.NumberOfButtons; HardwareType = $_.HardwareType; PNPDeviceID = $_.PNPDeviceID }
+        })
+        [ordered]@{ Keyboards = $keyboards; PointingDevices = $pointing }
+    }
+}
+
+function Collect-Chassis {
+    Safe-Collect 'Chassis' {
+        $c = Get-CimInstance Win32_SystemEnclosure
+        [ordered]@{
+            Manufacturer   = $c.Manufacturer
+            Model          = $c.Model
+            SerialNumber   = $c.SerialNumber
+            SMBIOSAssetTag = $c.SMBIOSAssetTag
+            ChassisTypes   = $c.ChassisTypes
+            LockPresent    = $c.LockPresent
+        }
+    }
+}
+
+function Collect-Battery {
+    Safe-Collect 'Battery' {
+        $bats = @(Get-CimInstance Win32_Battery)
+        if (-not $bats) { return @{ Present = $false } }
+        $chemMap = @{3='Lead Acid';4='Nickel Cadmium';5='Nickel Metal Hydride';6='Lithium-ion';7='Zinc air';8='Lithium Polymer'}
+        @($bats | ForEach-Object {
+            [ordered]@{
+                Present                = $true
+                Name                   = $_.Name
+                Chemistry              = if ($chemMap.ContainsKey([int]$_.Chemistry)) { $chemMap[[int]$_.Chemistry] } else { "$($_.Chemistry)" }
+                DesignCapacity_mWh     = $_.DesignCapacity
+                FullChargeCapacity_mWh = $_.FullChargeCapacity
+                ChargeRemainingPct     = $_.EstimatedChargeRemaining
+                EstimatedRunTime_min   = $_.EstimatedRunTime
+                DesignVoltage_mV       = $_.DesignVoltage
+                Status                 = $_.BatteryStatus
+            }
+        })
+    }
+}
+
+function Collect-CPUCache {
+    Safe-Collect 'CPUCache' {
+        @(Get-CimInstance Win32_CacheMemory | ForEach-Object {
+            [ordered]@{ Name = $_.Name; InstalledSizeKB = $_.InstalledSize; Level = $_.Level; Associativity = $_.Associativity; WritePolicy = $_.WritePolicy; SpeedNs = $_.Speed }
+        })
+    }
+}
 function Collect-SystemState   { Safe-Collect 'SystemState' { @{} } }
 function Collect-Security      { Safe-Collect 'Security'    { @{} } }
 function Collect-DevEnv        { Safe-Collect 'DevEnv'      { @{} } }
