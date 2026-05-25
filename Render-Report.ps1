@@ -83,11 +83,170 @@ function ErrorCard([string]$msg) {
 
 # ── Section renderers (stubs — filled in later tasks) ─────────────────────────
 
-function Render-OS($d)          { if ($d.error) { return ErrorCard $d.error }; '<p>OS stub</p>' }
-function Render-BIOS($d, $m)    { if ($d.error) { return ErrorCard $d.error }; '<p>BIOS stub</p>' }
-function Render-CPU($d)         { if ($d.error) { return ErrorCard $d.error }; '<p>CPU stub</p>' }
-function Render-Memory($d)      { if ($d.error) { return ErrorCard $d.error }; '<p>Memory stub</p>' }
-function Render-GPU($d)         { if ($d.error) { return ErrorCard $d.error }; '<p>GPU stub</p>' }
+function Render-OS($d) {
+    if ($d.error) { return ErrorCard $d.error }
+    $sys = $data.System
+    $rows = @(
+        (KV 'OS Name'          $d.Caption),
+        (KV 'Version'          $d.Version),
+        (KV 'Build Number'     $d.BuildNumber),
+        (KV 'Architecture'     $d.Architecture),
+        (KV 'Install Date'     $d.InstallDate),
+        (KV 'Last Boot'        $d.LastBoot),
+        (KV 'Uptime'           $d.Uptime),
+        (KV 'Registered User'  $d.RegisteredUser),
+        (KV 'System Drive'     $d.SystemDrive),
+        (KV 'Windows Dir'      $d.WindowsDir),
+        (KV 'Serial Number'    $d.SerialNumber),
+        (KV 'Locale'           $d.Locale),
+        (KV 'MUI Languages'    ($d.MUILanguages -join ', ')),
+        (KV 'Total Virtual RAM' "$($d.TotalVirtualMemoryGB) GB"),
+        (KV 'Computer Name'    $sys.Name),
+        (KV 'Manufacturer'     $sys.Manufacturer),
+        (KV 'Model'            $sys.Model),
+        (KV 'System Type'      $sys.SystemType),
+        (KV 'Hyper-V Present'  $sys.HypervisorPresent),
+        (KV 'Domain'           $sys.Domain)
+    )
+    KVTable $rows
+}
+
+function Render-BIOS($bios, $mb) {
+    if ($bios.error) { return ErrorCard $bios.error }
+    $biosRows = @(
+        (KV 'Manufacturer'   $bios.Manufacturer),
+        (KV 'Name'           $bios.Name),
+        (KV 'Version'        $bios.Version),
+        (KV 'SMBIOS Version' "$($bios.SMBIOSMajor).$($bios.SMBIOSMinor)"),
+        (KV 'Release Date'   $bios.ReleaseDate),
+        (KV 'Serial Number'  $bios.SerialNumber),
+        (KV 'Secure Boot'    $bios.SecureBoot)
+    )
+    $mbRows = @(
+        (KV 'Manufacturer'   $mb.Manufacturer),
+        (KV 'Product'        $mb.Product),
+        (KV 'Version'        $mb.Version),
+        (KV 'Serial Number'  $mb.SerialNumber),
+        (KV 'Status'         $mb.Status)
+    )
+    (SubSection 'BIOS / UEFI'  (KVTable $biosRows)) +
+    (SubSection 'Motherboard'  (KVTable $mbRows))
+}
+
+function Render-CPU($d) {
+    if ($d.error) { return ErrorCard $d.error }
+    $out = ''
+    foreach ($cpu in $d.Processors) {
+        $coreRows = @(
+            (KV 'Name'             $cpu.Name),
+            (KV 'Manufacturer'     $cpu.Manufacturer),
+            (KV 'Caption'          $cpu.Caption),
+            (KV 'Architecture'     $cpu.Architecture),
+            (KV 'Socket'           $cpu.Socket),
+            (KV 'Cores'            $cpu.Cores),
+            (KV 'Logical Procs'    $cpu.LogicalProcessors),
+            (KV 'Threads/Core'     $cpu.ThreadsPerCore),
+            (KV 'Max Clock'        "$($cpu.MaxClockMHz) MHz"),
+            (KV 'Current Clock'    "$($cpu.CurrentClockMHz) MHz"),
+            (KV 'External Clock'   "$($cpu.ExternalClockMHz) MHz"),
+            (KV 'L2 Cache'         "$($cpu.L2CacheKB) KB"),
+            (KV 'L3 Cache'         "$($cpu.L3CacheKB) KB"),
+            (KV 'Voltage'          "$($cpu.CurrentVoltage) V"),
+            (KV 'Current Load'     "$($cpu.LoadPct)%"),
+            (KV 'Processor ID'     "<span class='mono'>$($cpu.ProcessorId)</span>"),
+            (KV 'Status'           $cpu.Status)
+        )
+        $out += SubSection "CPU: $($cpu.Name)" (KVTable $coreRows)
+    }
+    if ($d.Registry) {
+        $regRows = @(
+            (KV 'Vendor'       $d.Registry.VendorIdentifier),
+            (KV 'Identifier'   $d.Registry.Identifier),
+            (KV 'Current MHz'  $d.Registry.MHz),
+            (KV 'Feature Set'  "<span class='mono'>$($d.Registry.FeatureSet)</span>")
+        )
+        $out += SubSection 'Registry Details' (KVTable $regRows) $true
+    }
+    if ($d.CoreLoad -and $d.CoreLoad.Count) {
+        $headers = @('Core', 'Load %')
+        $rows = $d.CoreLoad | ForEach-Object { @($_.Core, "$($_.LoadPct)%") }
+        $out += SubSection 'Per-Core Utilisation' (DataTable $headers $rows) $true
+    }
+    $out
+}
+
+function Render-Memory($d) {
+    if ($d.error) { return ErrorCard $d.error }
+    $summary = "<div class='dimm-grid'>" +
+        "<div class='dimm-card'><div class='dimm-label'>Total RAM</div><div class='dimm-value'>$($d.TotalGB) GB</div></div>" +
+        "<div class='dimm-card'><div class='dimm-label'>Available</div><div class='dimm-value'>$($d.AvailableGB) GB</div></div>" +
+        "<div class='dimm-card'><div class='dimm-label'>In Use</div><div class='dimm-value'>$($d.InUseGB) GB</div></div>" +
+        "</div><br>"
+
+    $dimmHtml = ''
+    foreach ($dimm in $d.DIMMs) {
+        $rows = @(
+            (KV 'Bank / Slot'      "$($dimm.BankLabel) / $($dimm.DeviceLocator)"),
+            (KV 'Capacity'         "$($dimm.CapacityGB) GB"),
+            (KV 'Speed'            "$($dimm.SpeedMHz) MHz (configured: $($dimm.ConfigSpeedMHz) MHz)"),
+            (KV 'Type'             $dimm.MemoryType),
+            (KV 'Form Factor'      $dimm.FormFactor),
+            (KV 'Manufacturer'     $dimm.Manufacturer),
+            (KV 'Part Number'      "<span class='mono'>$($dimm.PartNumber)</span>"),
+            (KV 'Voltage'          "$($dimm.ConfigVoltage_mV) mV"),
+            (KV 'Data Width'       "$($dimm.DataWidthBit)-bit")
+        )
+        $dimmHtml += SubSection "DIMM: $($dimm.DeviceLocator)" (KVTable $rows)
+    }
+
+    $arrayHtml = ''
+    if ($d.Arrays -and $d.Arrays.Count) {
+        $arr = $d.Arrays[0]
+        $arrayRows = @(
+            (KV 'Max Capacity'   "$($arr.MaxCapacityGB) GB"),
+            (KV 'Total Slots'    $arr.TotalSlots),
+            (KV 'ECC Type'       $arr.ECCType)
+        )
+        $arrayHtml = SubSection 'Memory Array' (KVTable $arrayRows)
+    }
+
+    $pfHeaders = @('Path','Allocated MB','Used MB','Peak MB')
+    $pfRows    = $d.PageFiles | ForEach-Object { @($_.Path, $_.AllocatedMB, $_.UsedMB, $_.PeakMB) }
+
+    $summary + $dimmHtml + $arrayHtml +
+        (SubSection 'Page File' (DataTable $pfHeaders $pfRows))
+}
+
+function Render-GPU($d) {
+    if ($d.error) { return ErrorCard $d.error }
+    $out = ''
+    foreach ($gpu in $d.GPUs) {
+        $badge = if ($gpu.Status -eq 'OK') { Badge 'OK' 'ok' } else { Badge $gpu.Status 'error' }
+        $rows = @(
+            (KV 'Name'           "$($gpu.Name) $badge"),
+            (KV 'Adapter RAM'    "$($gpu.AdapterRAMGB) GB"),
+            (KV 'DAC Type'       $gpu.AdapterDACType),
+            (KV 'Video Proc'     $gpu.VideoProcessor),
+            (KV 'Driver Version' $gpu.DriverVersion),
+            (KV 'Driver Date'    $gpu.DriverDate),
+            (KV 'Resolution'     "$($gpu.ResolutionW) x $($gpu.ResolutionH)"),
+            (KV 'Refresh Rate'   "$($gpu.RefreshRateHz) Hz (max: $($gpu.MaxRefreshHz) Hz)"),
+            (KV 'Bits/Pixel'     $gpu.BitsPerPixel),
+            (KV 'PNP Device ID'  "<span class='mono' style='font-size:11px'>$($gpu.PNPDeviceID)</span>")
+        )
+        $out += SubSection "GPU: $($gpu.Name)" (KVTable $rows)
+    }
+    if ($d.DxDiag -and ($d.DxDiag | Get-Member -MemberType NoteProperty -ErrorAction SilentlyContinue)) {
+        $dxRows = $d.DxDiag.PSObject.Properties | ForEach-Object { KV $_.Name $_.Value }
+        $out += SubSection 'DirectX Info' (KVTable $dxRows) $true
+    }
+    if ($d.Monitors -and $d.Monitors.Count) {
+        $mHeaders = @('Name','Resolution','PPI X','PPI Y','Status')
+        $mRows = $d.Monitors | ForEach-Object { @($_.Name, "$($_.WidthPx) x $($_.HeightPx)", $_.PpiX, $_.PpiY, $_.Status) }
+        $out += SubSection 'Monitors' (DataTable $mHeaders $mRows)
+    }
+    $out
+}
 function Render-Storage($d)     { if ($d.error) { return ErrorCard $d.error }; '<p>Storage stub</p>' }
 function Render-Network($d)     { if ($d.error) { return ErrorCard $d.error }; '<p>Network stub</p>' }
 function Render-Peripherals($audio, $input, $chassis, $battery, $cache) { '<p>Peripherals stub</p>' }
