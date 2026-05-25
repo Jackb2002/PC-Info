@@ -461,10 +461,10 @@ function Render-Security($d) {
         @($_.Profile, $enBadge, $_.DefaultInbound, $_.DefaultOutbound)
     }
 
-    $ruleHeaders = @('Name','Direction','Action','Protocol','Local Port','Remote Address')
+    $ruleHeaders = @('Name','Direction','Action','Profile','Group')
     $ruleRows = $d.FWRules | Select-Object -First 100 | ForEach-Object {
         $actBadge = if ($_.Action -eq 'Allow') { Badge $_.Action 'ok' } else { Badge $_.Action 'warn' }
-        @($_.Name, $_.Direction, $actBadge, $_.Protocol, $_.LocalPort, $_.RemoteAddress)
+        @($_.Name, $_.Direction, $actBadge, $_.Profile, $_.Group)
     }
 
     $blHeaders = @('Volume','Protection Status','Encryption','Lock Status')

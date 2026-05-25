@@ -232,21 +232,8 @@ function Collect-GPU {
             }
         }
 
+        # dxdiag skipped — takes 10-15s on most systems; WMI data above is sufficient
         $dxDiagData = @{}
-        try {
-            $tmp = "$env:TEMP\dxdiag_$( Get-Date -Format 'HHmmss').txt"
-            Start-Process dxdiag.exe -ArgumentList "/t `"$tmp`"" -Wait -WindowStyle Hidden
-            Start-Sleep 5
-            if (Test-Path $tmp) {
-                $lines = Get-Content $tmp
-                foreach ($line in $lines) {
-                    if ($line -match '^\s*(DirectX Version|DDI Version|Driver Model|Feature Levels|Dedicated Memory|Shared Memory|Display Memory)\s*:\s*(.+)$') {
-                        $dxDiagData[$Matches[1].Trim()] = $Matches[2].Trim()
-                    }
-                }
-                Remove-Item $tmp -ErrorAction SilentlyContinue
-            }
-        } catch {}
 
         $monList = $monitors | ForEach-Object {
             [ordered]@{
@@ -667,21 +654,18 @@ function Collect-Security {
 
         $fwRules = @()
         try {
+            # Avoid per-rule filter cmdlet calls (very slow for large rule sets).
+            # Collect rule-level metadata only; port/address details omitted for performance.
             $fwRules = @(Get-NetFirewallRule -Enabled True -ErrorAction Stop |
                 Where-Object { $_.Owner -ne 'Microsoft' -or $_.Group -eq '' } |
                 Select-Object -First 200 |
                 ForEach-Object {
-                    $portFilter = $_ | Get-NetFirewallPortFilter -ErrorAction SilentlyContinue
-                    $addrFilter = $_ | Get-NetFirewallAddressFilter -ErrorAction SilentlyContinue
                     [ordered]@{
-                        Name          = $_.DisplayName
-                        Direction     = $_.Direction.ToString()
-                        Action        = $_.Action.ToString()
-                        Protocol      = $portFilter.Protocol
-                        LocalPort     = $portFilter.LocalPort
-                        RemoteAddress = $addrFilter.RemoteAddress
-                        Profile       = $_.Profile.ToString()
-                        Group         = $_.Group
+                        Name      = $_.DisplayName
+                        Direction = $_.Direction.ToString()
+                        Action    = $_.Action.ToString()
+                        Profile   = $_.Profile.ToString()
+                        Group     = $_.Group
                     }
                 })
         } catch {}
@@ -751,9 +735,9 @@ function Collect-Security {
 }
 function Collect-DevEnv {
     Safe-Collect 'DevEnv' {
-        function TryCmd([string]$cmd, [string]$args) {
+        function TryCmd([string]$cmd, [string]$cmdArgs) {
             try {
-                $out = & $cmd $args.Split(' ') 2>&1
+                $out = & $cmd $cmdArgs.Split(' ') 2>&1
                 if ($LASTEXITCODE -eq 0 -or $out) { ($out | Out-String).Trim() } else { $null }
             } catch { $null }
         }
@@ -815,18 +799,26 @@ function Collect-DevEnv {
         $wsl = @()
         if (HasCmd 'wsl') {
             try {
-                $wslOut = wsl --list --verbose 2>&1
-                $wsl = @($wslOut | Where-Object { $_ -match '\S' } | ForEach-Object { $_.Trim() })
+                # wsl --list can hang for 60+ seconds on some systems; cap at 5 seconds
+                $job = Start-Job { wsl --list --verbose 2>&1 }
+                $null = $job | Wait-Job -Timeout 5
+                if ($job.State -eq 'Completed') {
+                    $wslOut = Receive-Job $job
+                    $wsl = @($wslOut | Where-Object { $_ -match '\S' } | ForEach-Object { $_.Trim() })
+                } else {
+                    $wsl = @('(timed out)')
+                }
+                Remove-Job $job -Force
             } catch {}
         }
 
         $sensitiveKeys = 'KEY','SECRET','TOKEN','PASSWORD','PASS','CREDENTIAL','APIKEY','API_KEY'
         $envVars = [ordered]@{}
-        [System.Environment]::GetEnvironmentVariables() | ForEach-Object {
-            $_.GetEnumerator() | Sort-Object Name | ForEach-Object {
-                $isSensitive = $sensitiveKeys | Where-Object { $_.Name -like "*$_*" }
-                if (-not $isSensitive) { $envVars[$_.Name] = $_.Value }
-            }
+        [System.Environment]::GetEnvironmentVariables().GetEnumerator() | Sort-Object Name | ForEach-Object {
+            $entryName  = $_.Key
+            $entryValue = $_.Value
+            $isSensitive = $sensitiveKeys | Where-Object { $entryName -like "*$_*" }
+            if (-not $isSensitive) { $envVars[$entryName] = $entryValue }
         }
 
         $pathEntries = $env:PATH -split ';' | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
