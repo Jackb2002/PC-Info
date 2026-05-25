@@ -207,8 +207,154 @@ function Collect-Memory {
         }
     }
 }
-function Collect-GPU           { Safe-Collect 'GPU'         { @{} } }
-function Collect-Storage       { Safe-Collect 'Storage'     { @{} } }
+function Collect-GPU {
+    Safe-Collect 'GPU' {
+        $gpus = Get-CimInstance Win32_VideoController
+        $monitors = Get-CimInstance Win32_DesktopMonitor
+
+        $gpuList = $gpus | ForEach-Object {
+            $driverDate = $null
+            try { if ($_.DriverDate) { $driverDate = $_.DriverDate.ToString('yyyy-MM-dd') } } catch {}
+            [ordered]@{
+                Name            = $_.Name
+                PNPDeviceID     = $_.PNPDeviceID
+                AdapterRAMGB    = (BytesToGB $_.AdapterRAM)
+                AdapterDACType  = $_.AdapterDACType
+                VideoProcessor  = $_.VideoProcessor
+                DriverVersion   = $_.DriverVersion
+                DriverDate      = $driverDate
+                ResolutionW     = $_.CurrentHorizontalResolution
+                ResolutionH     = $_.CurrentVerticalResolution
+                RefreshRateHz   = $_.CurrentRefreshRate
+                MaxRefreshHz    = $_.MaxRefreshRate
+                BitsPerPixel    = $_.CurrentBitsPerPixel
+                Status          = $_.Status
+            }
+        }
+
+        $dxDiagData = @{}
+        try {
+            $tmp = "$env:TEMP\dxdiag_$( Get-Date -Format 'HHmmss').txt"
+            Start-Process dxdiag.exe -ArgumentList "/t `"$tmp`"" -Wait -WindowStyle Hidden
+            Start-Sleep 5
+            if (Test-Path $tmp) {
+                $lines = Get-Content $tmp
+                foreach ($line in $lines) {
+                    if ($line -match '^\s*(DirectX Version|DDI Version|Driver Model|Feature Levels|Dedicated Memory|Shared Memory|Display Memory)\s*:\s*(.+)$') {
+                        $dxDiagData[$Matches[1].Trim()] = $Matches[2].Trim()
+                    }
+                }
+                Remove-Item $tmp -ErrorAction SilentlyContinue
+            }
+        } catch {}
+
+        $monList = $monitors | ForEach-Object {
+            [ordered]@{
+                Name        = $_.Name
+                PNPDeviceID = $_.PNPDeviceID
+                WidthPx     = $_.ScreenWidth
+                HeightPx    = $_.ScreenHeight
+                PpiX        = $_.PixelsPerXLogicalInch
+                PpiY        = $_.PixelsPerYLogicalInch
+                Type        = $_.MonitorType
+                Status      = $_.Status
+            }
+        }
+
+        [ordered]@{
+            GPUs     = @($gpuList)
+            Monitors = @($monList)
+            DxDiag   = $dxDiagData
+        }
+    }
+}
+
+function Collect-Storage {
+    Safe-Collect 'Storage' {
+        $disks = Get-CimInstance Win32_DiskDrive | ForEach-Object {
+            [ordered]@{
+                Index         = $_.Index
+                Model         = $_.Model
+                Manufacturer  = $_.Manufacturer
+                SerialNumber  = if ($_.SerialNumber) { $_.SerialNumber.Trim() } else { $null }
+                Interface     = $_.InterfaceType
+                MediaType     = $_.MediaType
+                Firmware      = if ($_.FirmwareRevision) { $_.FirmwareRevision.Trim() } else { $null }
+                SizeGB        = (BytesToGB $_.Size)
+                Partitions    = $_.Partitions
+                BytesPerSector= $_.BytesPerSector
+                TotalSectors  = $_.TotalSectors
+                Status        = $_.Status
+                PNPDeviceID   = $_.PNPDeviceID
+            }
+        }
+
+        $dtMap = @{0='Unknown';1='No Root Dir';2='Removable';3='Local';4='Network';5='CD-ROM';6='RAM'}
+        $volumes = Get-CimInstance Win32_LogicalDisk | Where-Object { $_.DriveType -ne 5 } | ForEach-Object {
+            [ordered]@{
+                DeviceID      = $_.DeviceID
+                VolumeName    = $_.VolumeName
+                DriveType     = if ($dtMap.ContainsKey([int]$_.DriveType)) { $dtMap[[int]$_.DriveType] } else { "$($_.DriveType)" }
+                FileSystem    = $_.FileSystem
+                SizeGB        = (BytesToGB $_.Size)
+                FreeGB        = (BytesToGB $_.FreeSpace)
+                UsedGB        = if ($_.Size) { [math]::Round(($_.Size - $_.FreeSpace) / 1GB, 2) } else { 0 }
+                FreePct       = if ($_.Size) { [math]::Round($_.FreeSpace / $_.Size * 100, 1) } else { 0 }
+                VolumeSerial  = $_.VolumeSerialNumber
+            }
+        }
+
+        $partitions = Get-CimInstance Win32_DiskPartition | ForEach-Object {
+            [ordered]@{
+                Name        = $_.Name
+                Type        = $_.Type
+                SizeGB      = (BytesToGB $_.Size)
+                Bootable    = $_.Bootable
+                Boot        = $_.BootPartition
+                Primary     = $_.PrimaryPartition
+            }
+        }
+
+        $physHealth = @()
+        try {
+            $physHealth = Get-PhysicalDisk | ForEach-Object {
+                $rel = @{}
+                try {
+                    $r = $_ | Get-StorageReliabilityCounter -ErrorAction Stop
+                    $rel = [ordered]@{
+                        TempC           = $r.Temperature
+                        WearPct         = $r.Wear
+                        PowerOnHours    = $r.PowerOnHours
+                        ReadErrorsTotal = $r.ReadErrorsTotal
+                        WriteErrorsTotal= $r.WriteErrorsTotal
+                        ReadLatencyMaxMs= $r.ReadLatencyMax
+                        WriteLatencyMaxMs=$r.WriteLatencyMax
+                    }
+                } catch {}
+                [ordered]@{
+                    DeviceId          = $_.DeviceId
+                    FriendlyName      = $_.FriendlyName
+                    MediaType         = $_.MediaType
+                    BusType           = $_.BusType
+                    HealthStatus      = $_.HealthStatus
+                    OperationalStatus = ($_.OperationalStatus -join ', ')
+                    SizeGB            = (BytesToGB $_.Size)
+                    Firmware          = $_.FirmwareVersion
+                    Model             = $_.Model
+                    SerialNumber      = $_.SerialNumber
+                    Reliability       = $rel
+                }
+            }
+        } catch {}
+
+        [ordered]@{
+            PhysicalDisks = @($disks)
+            LogicalDrives = @($volumes)
+            Partitions    = @($partitions)
+            Health        = @($physHealth)
+        }
+    }
+}
 function Collect-Network       { Safe-Collect 'Network'     { @{} } }
 function Collect-Audio         { Safe-Collect 'Audio'       { @{} } }
 function Collect-Input         { Safe-Collect 'Input'       { @{} } }
