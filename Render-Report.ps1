@@ -347,9 +347,156 @@ function Render-Network($d) {
     (SubSection 'ARP Neighbours'   (DataTable $arpHeaders   $arpRows)     $true) +
     (SubSection 'DNS Cache'        (DataTable $dnsHeaders   $dnsRows)     $true)
 }
-function Render-Peripherals($audio, $input, $chassis, $battery, $cache) { '<p>Peripherals stub</p>' }
-function Render-SystemState($d) { if ($d.error) { return ErrorCard $d.error }; '<p>SystemState stub</p>' }
-function Render-Security($d)    { if ($d.error) { return ErrorCard $d.error }; '<p>Security stub</p>' }
+function Render-Peripherals($audio, $input, $chassis, $battery, $cache) {
+    $audioHeaders = @('Name','Manufacturer','Status')
+    $audioRows = $audio | ForEach-Object { @($_.Name, $_.Manufacturer, $_.Status) }
+
+    $kbHeaders = @('Name','Layout','Function Keys')
+    $kbRows = $input.Keyboards | ForEach-Object { @($_.Name, $_.Layout, $_.FunctionKeys) }
+
+    $pdHeaders = @('Name','Manufacturer','Buttons','Hardware Type')
+    $pdRows = $input.PointingDevices | ForEach-Object { @($_.Name, $_.Manufacturer, $_.Buttons, $_.HardwareType) }
+
+    $chassisRows = @(
+        (KV 'Manufacturer'   $chassis.Manufacturer),
+        (KV 'Model'          $chassis.Model),
+        (KV 'Serial'         $chassis.SerialNumber),
+        (KV 'Chassis Types'  ($chassis.ChassisTypes -join ', ')),
+        (KV 'Lock Present'   $chassis.LockPresent)
+    )
+
+    $battHtml = if ($battery.Present -eq $false) {
+        "<p style='color:var(--muted)'>No battery (desktop system)</p>"
+    } else {
+        $rows = @($battery) | ForEach-Object {
+            @(
+                (KV 'Name'          $_.Name),
+                (KV 'Chemistry'     $_.Chemistry),
+                (KV 'Charge %'      "$($_.ChargeRemainingPct)%"),
+                (KV 'Est. Run Time' "$($_.EstimatedRunTime_min) min")
+            )
+        }
+        KVTable ($rows | ForEach-Object { $_ })
+    }
+
+    $cacheHeaders = @('Name','Size KB','Level','Associativity','Write Policy')
+    $cacheRows = $cache | ForEach-Object { @($_.Name, $_.InstalledSizeKB, $_.Level, $_.Associativity, $_.WritePolicy) }
+
+    (SubSection 'Audio Devices'      (DataTable $audioHeaders $audioRows)) +
+    (SubSection 'Keyboards'          (DataTable $kbHeaders    $kbRows)) +
+    (SubSection 'Pointing Devices'   (DataTable $pdHeaders    $pdRows)) +
+    (SubSection 'Chassis'            (KVTable   $chassisRows)) +
+    (SubSection 'Battery'            $battHtml) +
+    (SubSection 'CPU Cache (SMBIOS)' (DataTable $cacheHeaders $cacheRows))
+}
+function Render-SystemState($d) {
+    if ($d.error) { return ErrorCard $d.error }
+
+    $svcHeaders = @('Name','Display Name','Status','Start Type')
+    $svcRows = $d.Services | ForEach-Object {
+        $badge = switch ($_.Status) {
+            'Running' { Badge $_.Status 'ok' }
+            'Stopped' { Badge $_.Status 'neutral' }
+            default   { Badge $_.Status 'warn' }
+        }
+        @($_.Name, $_.DisplayName, $badge, $_.StartType)
+    }
+
+    $startupHeaders = @('Name','Command','Location')
+    $startupRows = (@($d.StartupWMI) + @($d.StartupReg)) | ForEach-Object {
+        @($_.Name, $_.Command, $_.Location)
+    }
+
+    $taskHeaders = @('Name','Path','State','Last Run','Last Result','Next Run')
+    $taskRows = $d.ScheduledTasks | ForEach-Object {
+        $sBadge = switch ($_.State) {
+            'Ready'    { Badge $_.State 'ok' }
+            'Running'  { Badge $_.State 'ok' }
+            'Disabled' { Badge $_.State 'neutral' }
+            default    { Badge $_.State 'warn' }
+        }
+        @($_.Name, $_.Path, $sBadge, $_.LastRunTime, $_.LastResult, $_.NextRunTime)
+    }
+
+    $procHeaders = @('Name','PID','Working Set MB','Private MB','CPU Time (s)','Start Time')
+    $procRows = $d.TopProcesses | ForEach-Object {
+        @($_.Name, $_.PID, $_.WorkingSetMB, $_.PrivateMB, $_.CPUTimeSec, $_.StartTime)
+    }
+
+    $evtHeaders = @('Time','Level','Log','Source','Event ID','Message')
+    $evtRows = $d.EventLog | ForEach-Object {
+        $lvlBadge = switch ($_.Level) {
+            'Error'    { Badge $_.Level 'error' }
+            'Critical' { Badge $_.Level 'error' }
+            'Warning'  { Badge $_.Level 'warn' }
+            default    { Badge $_.Level 'neutral' }
+        }
+        @($_.Time, $lvlBadge, $_.Log, $_.Source, $_.EventId, $_.Message)
+    }
+
+    (SubSection 'Services'        (DataTable $svcHeaders     $svcRows)     $true) +
+    (SubSection 'Startup Entries' (DataTable $startupHeaders $startupRows) $true) +
+    (SubSection 'Scheduled Tasks' (DataTable $taskHeaders    $taskRows)    $true) +
+    (SubSection 'Top Processes'   (DataTable $procHeaders    $procRows)    $true) +
+    (SubSection 'Event Log (7d)'  (DataTable $evtHeaders     $evtRows)     $true)
+}
+function Render-Security($d) {
+    if ($d.error) { return ErrorCard $d.error }
+
+    $defBadge = if ($d.Defender.RealTimeProtection) { Badge 'Active' 'ok' } else { Badge 'Disabled' 'error' }
+    $defRows = @(
+        (KV 'Real-Time Protection' $defBadge),
+        (KV 'Antivirus'            $(if ($d.Defender.AntivirusEnabled)   { Badge 'Enabled' 'ok' } else { Badge 'Disabled' 'error' })),
+        (KV 'Antispyware'          $(if ($d.Defender.AntispywareEnabled) { Badge 'Enabled' 'ok' } else { Badge 'Disabled' 'error' })),
+        (KV 'AV Signature Ver'     $d.Defender.AVSignatureVersion),
+        (KV 'AV Signature Date'    $d.Defender.AVSignatureDate),
+        (KV 'Last Full Scan'       $d.Defender.LastFullScan),
+        (KV 'Last Quick Scan'      $d.Defender.LastQuickScan),
+        (KV 'Tamper Protection'    $(if ($d.Defender.TamperProtection) { Badge 'On' 'ok' } else { Badge 'Off' 'warn' }))
+    )
+
+    $fwHeaders = @('Profile','Enabled','Default Inbound','Default Outbound')
+    $fwRows = $d.FWProfiles | ForEach-Object {
+        $enBadge = if ($_.Enabled) { Badge 'Enabled' 'ok' } else { Badge 'Disabled' 'error' }
+        @($_.Profile, $enBadge, $_.DefaultInbound, $_.DefaultOutbound)
+    }
+
+    $ruleHeaders = @('Name','Direction','Action','Protocol','Local Port','Remote Address')
+    $ruleRows = $d.FWRules | Select-Object -First 100 | ForEach-Object {
+        $actBadge = if ($_.Action -eq 'Allow') { Badge $_.Action 'ok' } else { Badge $_.Action 'warn' }
+        @($_.Name, $_.Direction, $actBadge, $_.Protocol, $_.LocalPort, $_.RemoteAddress)
+    }
+
+    $blHeaders = @('Volume','Protection Status','Encryption','Lock Status')
+    $blRows = $d.BitLocker | ForEach-Object {
+        $protBadge = if ($_.ProtectionStatus -eq 'On') { Badge 'Protected' 'ok' } else { Badge $_.ProtectionStatus 'warn' }
+        @($_.MountPoint, $protBadge, $_.EncryptionMethod, $_.LockStatus)
+    }
+
+    $userHeaders = @('Name','Enabled','Last Logon','Pwd Required','Never Expires')
+    $userRows = $d.LocalUsers | ForEach-Object {
+        $enBadge = if ($_.Enabled) { Badge 'Yes' 'ok' } else { Badge 'No' 'neutral' }
+        @($_.Name, $enBadge, $_.LastLogon, $_.PasswordRequired, $_.NeverExpires)
+    }
+
+    $groupHeaders = @('Group','Members')
+    $groupRows = $d.LocalGroups | ForEach-Object { @($_.Name, ($_.Members -join ', ')) }
+
+    $uacBadge = if ($d.UAC.EnableLUA) { Badge 'Enabled' 'ok' } else { Badge 'Disabled' 'error' }
+    $uacRows = @(
+        (KV 'UAC Enabled'    $uacBadge),
+        (KV 'Level'          "$($d.UAC.ConsentPromptBehaviorAdmin) - $($d.UAC.Description)"),
+        (KV 'Secure Desktop' $d.UAC.PromptOnSecureDesktop)
+    )
+
+    (SubSection 'Windows Defender'  (KVTable $defRows)) +
+    (SubSection 'Firewall Profiles' (DataTable $fwHeaders   $fwRows)) +
+    (SubSection 'Firewall Rules'    (DataTable $ruleHeaders $ruleRows) $true) +
+    (SubSection 'BitLocker'         (DataTable $blHeaders   $blRows)) +
+    (SubSection 'Local Users'       (DataTable $userHeaders $userRows)) +
+    (SubSection 'Local Groups'      (DataTable $groupHeaders $groupRows) $true) +
+    (SubSection 'UAC'               (KVTable $uacRows))
+}
 function Render-DevEnv($d)      { if ($d.error) { return ErrorCard $d.error }; '<p>DevEnv stub</p>' }
 function Render-Devices($d)     { if ($d.error) { return ErrorCard $d.error }; '<p>Devices stub</p>' }
 function Render-Performance($d) { if ($d.error) { return ErrorCard $d.error }; '<p>Performance stub</p>' }
